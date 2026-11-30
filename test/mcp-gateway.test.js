@@ -245,14 +245,22 @@ test('falls back to the last open step/start event when the agent phase is absen
   ] } }), undefined)
 })
 
-test('passes image blocks through and records tool activity', async (t) => {
+test('passes inline and DSH attachment images through and records tool activity', async (t) => {
+  const ref = { attachmentId: 'tool-image', mediaType: 'image/png', name: 'screenshot.png' }
   const log = new ActivityLog()
   log.beginTurn({})
   const ctx = {
     agents: { withInitiator: (bound, operation) => operation() },
+    attachments: { async readImage(attachment) {
+      assert.equal(attachment, ref)
+      return { ref, data: Buffer.from('attachment') }
+    } },
     tools: {
       async execute() {
-        return { isError: false, value: { ok: true }, content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] }
+        return { isError: false, value: { ok: true }, content: [
+          { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+          { type: 'image', attachment: ref },
+        ] }
       },
     },
   }
@@ -266,7 +274,10 @@ test('passes image blocks through and records tool activity', async (t) => {
     tools: [{ name: 'screenshot', description: 'Capture', parameters: { type: 'object' }, readOnly: true }],
   })
   const called = await (await request(url, 'image-token', 'tools/call', { name: 'screenshot', arguments: {} })).json()
-  assert.deepEqual(called.result, { isError: false, content: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }] })
+  assert.deepEqual(called.result, { isError: false, content: [
+    { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+    { type: 'image', data: Buffer.from('attachment').toString('base64'), mimeType: 'image/png' },
+  ] })
   assert.equal(log.entries.filter(entry => entry.kind === 'tool').length, 1)
   assert.equal(log.snapshot().tool, undefined)
 })

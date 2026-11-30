@@ -70,6 +70,19 @@ test('three-tool turn reports last top-level assistant occupancy; only result to
   assert.equal(bills[0].usage.inputTokens, 6100)
 })
 
+test('context capacity follows the main assistant model, not an auxiliary model', async t => {
+  const main = assistant('main', [text('ok')], { input_tokens: 80 })
+  const init = { type: 'system', subtype: 'init', model: 'claude-sonnet-4-6' }
+  const source = [init, main, { ...result, modelUsage: {
+    'claude-haiku-4-5': { contextWindow: 200_000 },
+    'claude-sonnet-4-6': { contextWindow: 1_000_000 },
+  } }]
+  const { collect, session } = fixture(t, [source.map(line).join('')])
+  await collect()
+  assert.equal(session.activity.snapshot().contextWindow, 1_000_000)
+  assert.equal(session.activity.snapshot().turn.tokensIn, 80)
+})
+
 test('result-only usage is billed but does not supply a fabricated occupancy measurement', async t => {
   const { collect, bills } = fixture(t, [line(result)])
   assert.ok(!(await collect()).some(e => e.type === 'usage'))

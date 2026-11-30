@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-remote-claude",
-  "version": "0.3.6",
-  "description": "Run Claude Code on a VPS while keeping workspace files, shell commands, approvals, and tool results inside DeepSeek Harness.",
+  "version": "0.3.7",
+  "description": "Run Claude Code on a VPS with image input, model context reporting, and DeepSeek Harness workspace tools and approvals.",
   "type": "module",
   "private": true,
   "license": "UNLICENSED",

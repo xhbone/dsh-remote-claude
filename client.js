@@ -131,6 +131,10 @@ window.__ModuleLoader__.load({
       return (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
     }
 
+    function tokenText(tokens) {
+      return tokens.toLocaleString('en-US')
+    }
+
     function cacheHitText(usage) {
       if (!usage || typeof usage.cacheReadTokens !== 'number' || promptTokens(usage) <= 0) return ''
       return `整轮缓存命中 ${percentText(100 * usage.cacheReadTokens / promptTokens(usage))}`
@@ -211,6 +215,8 @@ window.__ModuleLoader__.load({
       const usage = data.usage?.totals ?? data.usage ?? null
       const turnUsage = data.usage?.lastMain ?? (data.usage?.last?.purpose ? null : data.usage?.last)
       const turnHit = cacheHitText(turnUsage?.usage)
+      const contextWindow = activity.contextWindow
+      const contextInput = activity.turn?.tokensIn
       const turnWrite = cacheWriteText(turnUsage?.cacheCreation)
       const cache = activity.cache
       const latestWrite = cacheWriteText(cache?.latestRequest?.creation)
@@ -222,6 +228,8 @@ window.__ModuleLoader__.load({
           h('span', { style: { width: 8, height: 8, borderRadius: 4, background: color, flex: '0 0 auto' } }),
           h('span', { style: { fontWeight: 600 } }, activity.stateLabel || activity.state),
           activity.model ? h('span', { style: { opacity: 0.75 } }, activity.model) : null,
+          contextWindow > 0 ? h('span', { style: { opacity: 0.75 }, title: '最后一次主请求的输入量与模型上下文上限' },
+            contextInput > 0 ? `上下文 ${tokenText(contextInput)} / ${tokenText(contextWindow)} tokens` : `上下文上限 ${tokenText(contextWindow)} tokens`) : null,
           activity.effort && activity.effort !== 'default' ? h('span', { style: { opacity: 0.75 } }, `思考 ${activity.effort}`) : null,
           activity.elapsedMs ? h('span', { style: { opacity: 0.75 } }, `已用 ${durationText(activity.elapsedMs)}`) : null,
           typeof activity.silentMs === 'number' && activity.silentMs > 3000 ? h('span', { style: { opacity: 0.75 } }, `静默 ${durationText(activity.silentMs)}`) : null,
@@ -504,6 +512,9 @@ window.__ModuleLoader__.load({
             h('input', { type: 'checkbox', checked: manualModel, disabled: busy || !ready,
               onChange: (event) => setManualModel(event.target.checked) }),
             '手动输入模型 ID'),
+          h('p', { style: hintStyle }, selected?.contextWindow > 0
+            ? `模型上下文上限 ${tokenText(selected.contextWindow)} tokens`
+            : '模型上下文上限待远端上报'),
           h('label', { style: { display: 'grid', gap: 4 } }, '思考强度（默认档位）',
             h('select', { 'aria-label': '思考强度', value: effortEnabled ? effortValue : 'default', disabled: busy || !ready || !effortEnabled, style: inputStyle,
               onChange: (event) => update('reasoningEffort', event.target.value) },

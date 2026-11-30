@@ -84,7 +84,7 @@ ssh-keyscan -p 22 your-vps.example | ssh-keygen -lf - -E sha256
 
 1. 选择 `Remote Claude` preset。
 2. 在模型选择器或 `/model` 中选择 provider `remote-claude`、model `claude-code-agent`。Preset YAML 无法安全地自动改写会话模型，因此这一步是显式的。
-3. 正常对话。Claude Code 在 VPS 推理，但工具调用会回到当前 DSH 会话。
+3. 正常对话。可在输入框粘贴或上传 PNG、JPEG、WebP、GIF，也可只发图片。聊天图片随消息发送给 VPS 上的 Claude Code，本机文件工具仍通过当前 DSH 会话执行。
 
 也可以选择目录里的任意模型（别名或完整版本 ID，例如 `fable`、`claude-fable-5-2`、`claude-opus-5-5`），或手动输入 Claude Code 接受的模型 ID。`claude-code-agent` 使用 Host 配置里的 `claudeModel`。
 
@@ -92,7 +92,9 @@ ssh-keyscan -p 22 your-vps.example | ssh-keygen -lf - -E sha256
 
 思考强度有两层：Host 配置页的 `reasoningEffort` 是默认值，会话 composer 的原生思考强度选择优先；选中的档位会作为 `--effort <level>` 传给远端 Claude Code，档位不在该模型 `supportedEffortLevels` 内时请求直接失败（不会静默降级）。模型或档位变化会重建远端会话。
 
-### 缓存与用量
+### 上下文容量与用量
+
+模型设置页和会话活动条显示远端上报的上下文上限，单位为 token。「刷新模型与额度」同时读取默认模型的上限。选择其他模型时按实际模型 ID 查询，远端回合完成后以 Claude Code 上报的容量为准。
 
 Remote Claude 活动条显示上一主回合的整轮缓存命中率，按缓存读取量除以该回合全部请求的输入量计算。DSH 原生上下文占用使用最后一次主请求的输入量。三个输入桶分别是未缓存输入、缓存读取和缓存写入。
 
@@ -110,7 +112,7 @@ Remote Claude 活动条显示上一主回合的整轮缓存命中率，按缓存
 - 本地 MCP 仅监听 `127.0.0.1`，使用每个 DSH session 独立的随机 Bearer token，并检查 Host header 和 10 MiB body 上限。
 - SSH reverse forward 只绑定 VPS `127.0.0.1`。
 - MCP `tools/list` 只返回当次 `GenerateOptions.tools` 的名称 allowlist；`tools/call` 再检查名称并绑定原 DSH Agent。只读工具（`readOnly`/`readOnlyHint`）可并行执行，其余工具仍串行。
-- 工具结果中的图片以 MCP `{type:'image', data, mimeType}` 原样返回（支持内联 base64 或本机文件路径，单张上限 8 MiB），Claude 可以看到截图而不是 `[image: name]` 占位文本。
+- 聊天图片通过 DSH 附件服务读取，以 Claude `image` 内容块发送。授权工具返回的截图和图片通过 MCP `image` 内容块发送，支持 DSH 附件引用、内联 base64 和旧版工具提供的本机路径。
 - 不使用 `--dangerously-skip-permissions`，不直接暴露 TerminalController，也不执行上游 `fs-tools.js` 的 PowerShell bypass。
 - 未确认的写操作不会在连接层自动重放。
 

@@ -20,13 +20,14 @@ async function run(manager, messages, overrides = {}) {
   for await (const _ of manager.stream({ ...options, messages, ...overrides })) { /* drain */ }
 }
 
-function fixture(t, { oldRunStatus = 0, agents = ctx.agents, beforeResult } = {}) {
-  const host = { agents }
+function fixture(t, { oldRunStatus = 0, agents = ctx.agents, attachments, beforeResult } = {}) {
+  const host = { agents, attachments }
   const dir = mkdtempSync(join(tmpdir(), 'remote-claude-history-'))
   const file = join(dir, 'handoff.json')
   const launched = []
   const statusChecks = []
   const sent = []
+  const sentContent = []
   const managers = []
   t.after(async () => {
     await Promise.all(managers.map(manager => manager.dispose()))
@@ -48,7 +49,10 @@ function fixture(t, { oldRunStatus = 0, agents = ctx.agents, beforeResult } = {}
               launched.push({ command: input, script: Buffer.from(encoded, 'base64').toString('utf8') })
             } else if (input) {
               const event = JSON.parse(input)
-              if (event.type === 'user') sent.push(event.message.content[0].text)
+              if (event.type === 'user') {
+                sentContent.push(event.message.content)
+                sent.push(event.message.content[0].text)
+              }
             } else if (command.includes('if test -L') && !command.includes('for attempt')) {
               statusChecks.push(command)
               return { code: oldRunStatus, stdout: '', stderr: '' }
@@ -71,7 +75,7 @@ function fixture(t, { oldRunStatus = 0, agents = ctx.agents, beforeResult } = {}
     managers.push(m)
     return m
   }
-  return { manager, launched, statusChecks, sent }
+  return { manager, launched, statusChecks, sent, sentContent }
 }
 
 test('ordinary append submits only the latest user text on the existing process', async t => {
@@ -81,6 +85,42 @@ test('ordinary append submits only the latest user text on the existing process'
   await run(manager, [first, reply, second])
   assert.equal(f.launched.length, 1)
   assert.equal(f.sent[1], 'second request')
+})
+
+test('sends an image-only prompt and replays it only when the remote history is rebuilt', async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQt0AAAAASUVORK5CYII='
+  const data = Buffer.from(png, 'base64')
+  const ref = { attachmentId: 'stored-image', name: 'sample.png', mediaType: 'image/png', width: 1, height: 1, bytes: data.length }
+  const image = { role: 'user', content: [{ type: 'image', attachment: ref }] }
+  const sentImage = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }
+  const f = fixture(t, { attachments: {
+    async readImageRequest(attachment, target) {
+      assert.deepEqual(attachment, ref)
+      assert.equal(target.width, 1)
+      assert.equal(target.height, 1)
+      return { mediaType: ref.mediaType, data }
+    },
+  } })
+  const manager = f.manager()
+  await run(manager, [image])
+  assert.deepEqual(f.sentContent[0], [sentImage])
+  await run(manager, [image, reply, second])
+  assert.deepEqual(f.sentContent[1], second.content)
+  await run(manager, [image, reply, second, reply, first], { model: 'opus' })
+  assert.deepEqual(f.sentContent[2].filter(block => block.type === 'image'), [sentImage])
+  assert.equal(f.sentContent[2].at(-1).text, 'first request')
+  assert.equal(f.launched.length, 2)
+})
+
+test('honors a DSH offload and rejects an unreadable current attachment before starting Claude', async t => {
+  const ref = { attachmentId: 'missing-image', name: 'missing.png', mediaType: 'image/png' }
+  const block = { type: 'image', attachment: ref }
+  const f = fixture(t, { attachments: { async readImage() { throw Error('file missing') } } })
+  const manager = f.manager()
+  await assert.rejects(run(manager, [{ role: 'user', content: [block] }]), /无法发送图片「missing.png」/)
+  assert.equal(f.launched.length, 0)
+  await run(manager, [{ role: 'user', content: [{ ...block, offloaded: true }] }])
+  assert.match(f.sent[0], /image: missing.png/)
 })
 
 test('native tool results survive adapter attachment projection and continue in the same Claude session', async t => {
