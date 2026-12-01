@@ -110,7 +110,10 @@ test('partial UTF-8 line and EOF resume at the committed offset after failed con
 
 test('channel error, attach failure and premature EOF share one reconnect budget', async t => {
   const { collect, commands, writes } = fixture(t, [async function *() { throw Error('channel reset') }, Error('tail unavailable'), ''], { turnReconnectAttempts: 2 })
-  await assert.rejects(collect, { code: 'TURN_DISCONNECTED' })
+  await assert.rejects(collect, {
+    code: 'TURN_DISCONNECTED',
+    message: /initial: output-read-error, retry 1: output-attach, retry 2: output-eof/,
+  })
   assert.equal(commands.length, 3)
   assert.equal(writes.filter(entry => entry.type === 'user').length, 1)
 })

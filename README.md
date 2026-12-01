@@ -90,6 +90,8 @@ ssh-keyscan -p 22 your-vps.example | ssh-keygen -lf - -E sha256
 
 等待远端输出时，composer 下方的活动条会显示当前阶段、已用时间和最近动作。点「暂停」会立刻向远端发 `interrupt`：Host 继续读取输出直到本次 `result`（最多 `pauseTimeoutMs`），确认后保留远端进程与会话。DSH 保存本轮回复且历史校验通过时，下一条消息在原进程中继续。若超时未确认，或 DSH 侧取消后未保存本轮回复，则从 DSH 历史重建。点「停止」立即回收远端进程。
 
+远端回合运行时，可在活动条点「立即改方向」，输入新指令后点「中断并发送」。指令先进入 DSH 的下一轮队列队首，然后插件请求中断当前回合。当前回合结束后，DSH 会优先发送这条纠正指令。原回合已切换时，输入仍可复制到主输入框。已完成的工作区操作会保留。
+
 思考强度有两层：Host 配置页的 `reasoningEffort` 是默认值，会话 composer 的原生思考强度选择优先；选中的档位会作为 `--effort <level>` 传给远端 Claude Code，档位不在该模型 `supportedEffortLevels` 内时请求直接失败（不会静默降级）。模型或档位变化会重建远端会话。
 
 ### 上下文容量与用量
@@ -102,7 +104,7 @@ Remote Claude 活动条显示上一主回合的整轮缓存命中率，按缓存
 
 ### 断线、重启与历史一致性
 
-- 活动 turn 中 SSH 传输中断时，Host 会自动重连（默认最多 5 次，可用 `turnReconnectAttempts` 调整），重新建立同一远端端口的 reverse forward，并用 `tail -c +<已提交 offset>` 续读，不重放已发送的输入。
+- 活动 turn 中 SSH 传输中断时，Host 会自动重连（默认最多 5 次，可用 `turnReconnectAttempts` 调整），重新建立同一远端端口的 reverse forward，并用 `tail -c +<已提交 offset>` 续读，不重放已发送的输入。 如果续读仍失败，报错会列出每次尝试停在 SSH 连接、反向转发、打开输出通道还是读取输出。
 - 每个成功或已确认暂停的 turn 会把 `claudeSessionId`、runId、包含本轮回复的历史摘要和 system prompt 摘要写入本机 handoff 文件（`<tmpdir>/dsh-remote-claude/`）。Host 重启或空闲回收后，旧 run 已退出且历史吻合时，发送新消息前通过 `--resume` 续接原会话。每个会话和用途使用固定的远端项目目录，MCP 配置与日志仍按 run 分开。
 - 每轮开始前都会校验 DSH 消息前缀与 system prompt 摘要。DSH 中重新生成、编辑、回退或压缩历史导致两侧分叉时，会显式重建远端会话，而不是静默沿用旧的远端上下文。
 

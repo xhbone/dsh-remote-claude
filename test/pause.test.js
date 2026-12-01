@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { PassThrough } from 'node:stream'
 import { ActivityLog } from '../lib/activity.js'
 import { RemoteClaudeManager } from '../lib/manager.js'
 import { RemoteClaudeSession } from '../lib/remote-session.js'
@@ -46,16 +47,47 @@ test('pause refuses when no turn is running', async () => {
   await session.dispose()
 })
 
-test('a pause that is never confirmed recycles the remote process', async () => {
-  const { session, writes } = sessionFixture({ pauseTimeoutMs: 5 })
-  await session.pause()
-  await new Promise(resolve => setTimeout(resolve, 40))
-  assert.equal(session.paused, true)
-  assert.equal(session.hasTurn, false)
-  assert.equal(session.offset, 0)
-  assert.equal(session.activity.snapshot().state, 'paused')
-  assert.ok(writes.length >= 2, 'interrupt and kill commands are sent')
-  await session.dispose()
+test('a pause that is never confirmed settles the active stream before recycling', async (t) => {
+  const output = new PassThrough()
+  const writes = []
+  let cleanupComplete = false
+  const ssh = {
+    ready: true,
+    async connect() {},
+    async reverseForward() { return { remotePort: 1234 } },
+    async openExec() { return output },
+    async exec(command, { input } = {}) {
+      if (input?.startsWith('{')) writes.push(JSON.parse(input))
+      if (command.includes('for attempt in')) cleanupComplete = true
+      return { code: 0, stdout: '', stderr: '' }
+    },
+    async dispose() {},
+  }
+  const gateway = { address: { port: 1234 }, token: 'fake-token', async listen() {}, setTurnContext() {}, clearTurnContext() {}, async close() {} }
+  output.close = () => output.destroy()
+  const session = new RemoteClaudeSession({}, { ...config, pauseTimeoutMs: 5 }, {
+    ...identity, activity: new ActivityLog(),
+  }, { ssh, gateway })
+  t.after(() => session.dispose())
+  output.write(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'partial' } } }) + '\n')
+  const stream = session.turn({ prompt: 'test' })
+  assert.equal((await stream.next()).value.text, 'partial')
+  assert.equal(session.redirectTurnId, writes[0].uuid)
+  const keepAlive = setTimeout(() => {}, 250)
+  try {
+    assert.equal(await session.pause(), true)
+    assert.equal(session.redirectTurnId, undefined)
+    assert.deepEqual(await collect(stream), [{ type: 'paused' }])
+    assert.equal(session.paused, true)
+    assert.equal(session.hasTurn, false)
+    assert.equal(session.offset, 0)
+    assert.equal(session.activity.snapshot().state, 'paused')
+    assert.equal(writes.filter(row => row.type === 'user').length, 1)
+    assert.equal(writes.filter(row => row.request?.subtype === 'interrupt').length, 1)
+    assert.equal(cleanupComplete, true)
+  } finally {
+    clearTimeout(keepAlive)
+  }
 })
 
 test('stop aborts local tools, recycles the process and keeps the session paused', async () => {

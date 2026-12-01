@@ -107,3 +107,50 @@ test('the composer derives whole-turn cache hits from result usage and shows cac
   assert.match(text, /整轮缓存写入 · 5 分钟 10 tokens \/ 1 小时 10 tokens/u)
   assert.match(text, /5 分钟缓存预计剩余/u)
 })
+
+test('the correction editor binds its draft to the displayed turn and sends it once', async () => {
+  let moduleEntry
+  const sent = []
+  vm.runInNewContext(source, { URLSearchParams,
+    window: { __ModuleLoader__: { load: value => { moduleEntry = value } } },
+    async fetch(_url, options) {
+      sent.push(JSON.parse(options.body))
+      return new Response(JSON.stringify({ interruptRequested: true }), { status: 202 })
+    },
+  })
+  const state = [{ available: true, sessionId: 'session-1', redirectTurnId: 'turn-1', activity: { state: 'thinking' } }]
+  let index = 0
+  const react = {
+    createElement: (type, props, ...children) => typeof type === 'function' ? type(props) : { type, props, children },
+    useState(initial) {
+      const key = index++
+      if (!(key in state)) state[key] = initial
+      return [state[key], next => { state[key] = typeof next === 'function' ? next(state[key]) : next }]
+    },
+    useEffect() {},
+  }
+  let dock
+  moduleEntry.factory(() => react).apply({ slots: {
+    inject(_name, register) { register() },
+    register(options, render) { if (options.id === 'remote-claude-activity') dock = render },
+  } })
+  const render = () => { index = 0; return dock({ sessionId: 'session-1' }) }
+  function find(node, match) {
+    if (!node || typeof node !== 'object') return undefined
+    if (match(node)) return node
+    for (const child of (Array.isArray(node) ? node : node.children)) {
+      const found = find(child, match)
+      if (found) return found
+    }
+  }
+  const button = (label) => find(render(), node => node.type === 'button' && node.children.includes(label))
+  button('立即改方向').props.onClick()
+  find(render(), node => node.type === 'textarea').props.onChange({ target: { value: '先停手，只做检查' } })
+  state[0].redirectTurnId = 'turn-2'
+  assert.equal(button('中断并发送').props.disabled, true)
+  assert.equal(find(render(), node => node.type === 'textarea').props.value, '先停手，只做检查')
+  state[0].redirectTurnId = 'turn-1'
+  await button('中断并发送').props.onClick()
+  assert.deepEqual(sent, [{ sessionId: 'session-1', action: 'redirect', turnId: 'turn-1', text: '先停手，只做检查' }])
+  assert.equal(find(render(), node => node.type === 'textarea'), undefined)
+})

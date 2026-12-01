@@ -97,6 +97,7 @@ window.__ModuleLoader__.load({
         read: (sessionId) => request('GET', undefined, sessionId),
         pause: (sessionId) => request('POST', { sessionId, action: 'pause' }),
         stop: (sessionId) => request('POST', { sessionId, action: 'stop' }),
+        redirect: (sessionId, turnId, text) => request('POST', { sessionId, action: 'redirect', turnId, text }),
       }
     }
 
@@ -169,6 +170,7 @@ window.__ModuleLoader__.load({
       const [expanded, setExpanded] = useState(false)
       const [busy, setBusy] = useState(false)
       const [note, setNote] = useState('')
+      const [correction, setCorrection] = useState(null)
       useEffect(() => {
         if (!sessionId) return undefined
         let mounted = true
@@ -177,7 +179,7 @@ window.__ModuleLoader__.load({
           let delay = 1500
           try {
             const snapshot = await createActivityApi().read(sessionId)
-            if (mounted) { setData(snapshot); setNote('') }
+            if (mounted) setData(snapshot)
             // The Host returns the configured poll interval; idle sessions back
             // off so a quiet strip does not poll every 1.5s forever.
             const base = Number.isFinite(snapshot?.pollMs) && snapshot.pollMs > 0 ? snapshot.pollMs : 1500
@@ -198,6 +200,23 @@ window.__ModuleLoader__.load({
       const color = STATE_COLORS[activity.state] || '#8a8a8a'
       const cost = typeof data.usage?.costUsd === 'number' ? data.usage.costUsd : activity.turn?.costUsd
       const paused = activity.state === 'paused' || activity.state === 'stopped'
+      const canRedirect = Boolean(data.redirectTurnId)
+      const staleCorrection = correction && correction.turnId !== data.redirectTurnId
+      async function submitCorrection() {
+        if (busy || !correction?.text.trim() || staleCorrection) return
+        setBusy(true)
+        setNote('')
+        try {
+          const result = await createActivityApi().redirect(sessionId, correction.turnId, correction.text)
+          setCorrection(null)
+          setData(previous => previous?.redirectTurnId === correction.turnId ? { ...previous, redirectTurnId: undefined } : previous)
+          setNote(result.interruptRequested ? '新指令已排入队列，当前回合正在结束。' : '中断请求未确认，新指令已排队。')
+        } catch (error) {
+          setNote(error?.code === 'TURN_CHANGED'
+            ? '原回合已结束或正在暂停，请在主输入框发送。'
+            : '未收到发送确认，请先检查会话队列。')
+        } finally { setBusy(false) }
+      }
       async function control(action) {
         if (busy) return
         setBusy(true)
@@ -242,6 +261,9 @@ window.__ModuleLoader__.load({
             : null,
           typeof cost === 'number' && cost > 0 ? h('span', { style: { opacity: 0.75 } }, `$${cost.toFixed(4)}`) : null,
           h('span', { style: { flex: 1 } }),
+          canRedirect && !correction
+            ? h('button', { type: 'button', disabled: busy, onClick: () => { setNote(''); setCorrection({ turnId: data.redirectTurnId, text: '' }) } }, '立即改方向')
+            : null,
           busy || paused
             ? null
             : h('button', { type: 'button', onClick: () => control('pause'), style: { cursor: 'pointer', padding: '2px 10px', borderRadius: 12, border: '1px solid var(--color-border, #ccc)', background: 'transparent', color: 'inherit' } }, '暂停'),
@@ -249,6 +271,17 @@ window.__ModuleLoader__.load({
           expanded
             ? h('button', { type: 'button', onClick: () => control('stop'), style: { cursor: 'pointer', padding: '2px 10px', borderRadius: 12, border: '1px solid var(--color-border, #ccc)', background: 'transparent', color: 'inherit' } }, '停止')
             : null),
+        correction ? h('div', { style: { display: 'grid', gap: 6 } },
+          h('textarea', { 'aria-label': '纠正指令', placeholder: '输入新的指令', rows: 3, maxLength: 12000,
+            value: correction.text, disabled: busy, onChange: (event) => {
+              const text = event.target.value
+              setCorrection(previous => previous ? { ...previous, text } : previous)
+            } }),
+          staleCorrection ? h('span', null, '原回合已结束或正在暂停。可复制指令到主输入框。') : null,
+          h('div', { style: { display: 'flex', gap: 8 } },
+            h('button', { type: 'button', disabled: busy || staleCorrection || !correction.text.trim(), onClick: submitCorrection },
+              busy ? '正在提交…' : '中断并发送'),
+            h('button', { type: 'button', disabled: busy, onClick: () => setCorrection(null) }, '关闭'))) : null,
         modelSwitch ? h('p', { role: 'status', style: { margin: 0, color: '#c05a00' } },
           `模型已切换 ${modelSwitch.from} → ${modelSwitch.to}，首个请求可能需要重建缓存。`) : null,
         expanded && (coldReason || cache?.startReason || latestWrite || turnWrite || Object.keys(cache?.expiresAt ?? {}).length)
@@ -642,7 +675,7 @@ window.__ModuleLoader__.load({
         // Ambient status strip below the composer: local polling, zero remote cost.
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register(
           { name: 'conversation.composer.dock', id: 'remote-claude-activity', order: 5 },
-          (props) => h(ActivityStrip, { ...props })))
+          (props) => h(ActivityStrip, { ...props, key: props.sessionId })))
       },
     }
   },
